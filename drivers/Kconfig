@@ -224,6 +224,6 @@ source "drivers/battery_v2/Kconfig"
 
 source "drivers/samsung/Kconfig"
 
-source "drivers/kernelsu/Kconfig"
+# source "drivers/kernelsu/Kconfig"  # KernelSU not bundled in local builds
 
 endmenu
