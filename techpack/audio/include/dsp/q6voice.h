@@ -252,10 +252,12 @@ struct vss_param_channel_mixer_info_t {
 	uint32_t index;
 	uint16_t num_output_channels;
 	uint16_t num_input_channels;
-	uint16_t out_channel_map[2];
-	uint16_t in_channel_map[1];
-	uint16_t channel_weight_coeff[2][1];
-	uint16_t reserved;
+	/*
+	 * Variable layout, packed by voice_send_cvp_ch_mixer_info_v2():
+	 * out_channel_map[num_output_channels], in_channel_map[1],
+	 * channel_weight_coeff[num_output_channels][1], padding to 4 bytes.
+	 */
+	uint16_t data[2 * VSS_NUM_CHANNELS_MAX + 2];
 } __packed;
 
 struct vss_param_mfc_config_info_t {

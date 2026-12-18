@@ -4134,6 +4134,7 @@ done:
 static int voice_send_cvp_ch_mixer_info_v2(struct voice_data *v)
 {
 	int ret;
+	int i, n_out, n_words;
 	struct cvp_set_channel_mixer_info_cmd_v2 cvp_set_ch_mixer_info_cmd;
 	void *apr_cvp;
 	u16 cvp_handle;
@@ -4185,19 +4186,40 @@ static int voice_send_cvp_ch_mixer_info_v2(struct voice_data *v)
 	cvp_config_param_data->param_size =
 			sizeof(struct vss_param_channel_mixer_info_t);
 
+	n_out = v->dev_rx.no_of_channels;
+	if (n_out < 1)
+		n_out = 1;
+	if (n_out > VSS_NUM_CHANNELS_MAX)
+		n_out = VSS_NUM_CHANNELS_MAX;
+
 	ch_mixer_info->index = 0;
-	ch_mixer_info->num_output_channels = v->dev_rx.no_of_channels;
+	ch_mixer_info->num_output_channels = n_out;
 	/*
 	 * Configure Rx input to be mono for channel mixer as the DSP
-	 * configures vocproc input as mono.
+	 * configures vocproc input as mono. Feed the mono voice to every
+	 * output channel (e.g. 4-slot TDM speaker amplifiers), not only
+	 * to the first two.
 	 */
 	ch_mixer_info->num_input_channels = NUM_CHANNELS_MONO;
-	ch_mixer_info->out_channel_map[0] = PCM_CHANNEL_L;
-	ch_mixer_info->out_channel_map[1] = PCM_CHANNEL_R;
-	ch_mixer_info->in_channel_map[0] = PCM_CHANNEL_L;
-	ch_mixer_info->channel_weight_coeff[0][0] = GAIN_Q14_FORMAT(1);
-	ch_mixer_info->channel_weight_coeff[1][0] = GAIN_Q14_FORMAT(1);
-	ch_mixer_info->reserved = 0;
+	for (i = 0; i < n_out; i++) {
+		ch_mixer_info->data[i] = i + 1; /* PCM_CHANNEL_FL, FR, FC, LS.. */
+		ch_mixer_info->data[n_out + 1 + i] = GAIN_Q14_FORMAT(1);
+	}
+	ch_mixer_info->data[n_out] = PCM_CHANNEL_L;
+	n_words = 2 * n_out + 1;
+	if (n_words & 1)
+		n_words++;
+	cvp_config_param_data->param_size =
+		offsetof(struct vss_param_channel_mixer_info_t, data) +
+		n_words * sizeof(uint16_t);
+	cvp_set_ch_mixer_info_cmd.cvp_set_ch_mixer_param_v2.mem_size =
+		offsetof(struct vss_icommon_param_data_ch_mixer_v2_t,
+			 ch_mixer_info) + cvp_config_param_data->param_size;
+	cvp_set_ch_mixer_info_cmd.hdr.pkt_size =
+		APR_PKT_SIZE(APR_HDR_SIZE,
+		offsetof(struct vss_icommon_cmd_set_param_ch_mixer_v2_t,
+			 param_data) +
+		cvp_set_ch_mixer_info_cmd.cvp_set_ch_mixer_param_v2.mem_size);
 
 	v->cvp_state = CMD_STATUS_FAIL;
 	v->async_err = 0;
@@ -6709,6 +6731,20 @@ int voc_set_device_config(uint32_t session_id, uint8_t path_dir,
 		v->dev_rx.bits_per_sample = finfo->bits_per_sample;
 		memcpy(&v->dev_rx.channel_mapping, &finfo->channel_mapping,
 		       VSS_CHANNEL_MAPPING_SIZE);
+		/*
+		 * Routing only sets channel 0 for voice. On multi-channel Rx
+		 * backends (4-slot TDM speaker amplifiers) give every channel
+		 * a valid type, so the vocproc MFC output matches the channel
+		 * mixer configured in voice_send_cvp_ch_mixer_info_v2().
+		 */
+		{
+			int ch;
+
+			for (ch = 1; ch < finfo->num_channels &&
+			     ch < VSS_NUM_CHANNELS_MAX; ch++)
+				if (!v->dev_rx.channel_mapping[ch])
+					v->dev_rx.channel_mapping[ch] = ch + 1;
+		}
 		break;
 	case TX_PATH:
 		v->dev_tx.port_id = q6audio_get_port_id(finfo->port_id);
