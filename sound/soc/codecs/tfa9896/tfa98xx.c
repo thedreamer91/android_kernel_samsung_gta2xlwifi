@@ -111,6 +111,7 @@ static struct tfa98xx *tfa98xx_devices[MAX_HANDLES]
 	= {NULL, NULL, NULL, NULL};
 static int tfa98xx_registered_handles;
 static int tfa98xx_spk_rotation; /* 0 = normal, 1 = rotated 180° */
+static int tfa98xx_earpiece_mode; /* 1 = lower amps (0x36/0x37) off */
 static int tfa98xx_vsteps[MAX_HANDLES] = {0, 0, 0, 0};
 static int tfa98xx_profile; /* store profile */
 static int tfa98xx_prof_vsteps[10] = {0};
@@ -253,6 +254,37 @@ static void tfa98xx_apply_spk_rotation(void)
 	}
 }
 
+/*
+ * Earpiece mode: the tablet has no receiver, so calls without speakerphone
+ * use only the two upper speakers (camera side, 0x34/0x35). The lower amps
+ * (0x36/0x37) keep running (DSP, protection) but their power stage is
+ * disabled (AMPE, reg 0x09 bit 3). Amps that are powered down are skipped;
+ * the setting is re-applied on every tfa start.
+ */
+static void tfa98xx_apply_earpiece_mode(void)
+{
+	int i;
+
+	for (i = 0; i < tfa98xx_registered_handles; i++) {
+		struct tfa98xx *tfa = tfa98xx_devices[i];
+		unsigned int val;
+
+		if (!tfa || !tfa->regmap || !tfa->i2c)
+			continue;
+		if (tfa->i2c->addr != 0x36 && tfa->i2c->addr != 0x37)
+			continue;
+		if (regmap_read(tfa->regmap, 0x09, &val))
+			continue;
+		if (val & 0x1) /* PWDN: amp is powered down */
+			continue;
+
+		regmap_update_bits(tfa->regmap, 0x09, 0x8,
+			tfa98xx_earpiece_mode ? 0 : 0x8);
+		pr_info("%s: dev 0x%02x: power stage %s\n", __func__,
+			tfa->i2c->addr, tfa98xx_earpiece_mode ? "off" : "on");
+	}
+}
+
 static enum tfa_error
 tfa98xx_tfa_start(struct tfa98xx *tfa98xx, int next_profile, int *vstep)
 {
@@ -261,8 +293,10 @@ tfa98xx_tfa_start(struct tfa98xx *tfa98xx, int next_profile, int *vstep)
 	err = tfa_start(next_profile, vstep);
 
 	/* Override container TDM slot assignments for stereo duplication */
-	if (err == tfa_error_ok)
+	if (err == tfa_error_ok) {
 		tfa98xx_apply_spk_rotation();
+		tfa98xx_apply_earpiece_mode();
+	}
 
 #if defined(USE_TFA9891)
 	/* Check and update tap-detection state (in case of profile change) */
@@ -2386,6 +2420,27 @@ static int tfa98xx_set_spk_rotation(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
+static int tfa98xx_get_earpiece_mode(struct snd_kcontrol *kcontrol,
+				     struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = tfa98xx_earpiece_mode;
+	return 0;
+}
+
+static int tfa98xx_set_earpiece_mode(struct snd_kcontrol *kcontrol,
+				     struct snd_ctl_elem_value *ucontrol)
+{
+	int mode = !!ucontrol->value.integer.value[0];
+
+	if (tfa98xx_earpiece_mode == mode)
+		return 0;
+
+	tfa98xx_earpiece_mode = mode;
+	tfa98xx_apply_earpiece_mode();
+
+	return 1;
+}
+
 static int tfa98xx_create_controls(struct tfa98xx *tfa98xx)
 {
 	int prof, nprof, mix_index = 0;
@@ -2410,6 +2465,7 @@ static int tfa98xx_create_controls(struct tfa98xx *tfa98xx)
 		nr_controls += 1; /* SaaM */
 
 	nr_controls += 1; /* Speaker Rotation */
+	nr_controls += 1; /* Earpiece Mode */
 
 	/* allocate the tfa98xx_controls base on the nr of profiles */
 	nprof = tfa_cont_max_profile(tfa98xx->handle);
@@ -2591,6 +2647,14 @@ static int tfa98xx_create_controls(struct tfa98xx *tfa98xx)
 	tfa98xx_controls[mix_index].info = tfa98xx_info_spk_rotation;
 	tfa98xx_controls[mix_index].get = tfa98xx_get_spk_rotation;
 	tfa98xx_controls[mix_index].put = tfa98xx_set_spk_rotation;
+	mix_index++;
+
+	/* Earpiece mode: only the upper speakers (0=off, 1=on) */
+	tfa98xx_controls[mix_index].name = "TFA Earpiece Mode";
+	tfa98xx_controls[mix_index].iface = SNDRV_CTL_ELEM_IFACE_MIXER;
+	tfa98xx_controls[mix_index].info = snd_soc_info_bool_ext;
+	tfa98xx_controls[mix_index].get = tfa98xx_get_earpiece_mode;
+	tfa98xx_controls[mix_index].put = tfa98xx_set_earpiece_mode;
 	mix_index++;
 
 	return snd_soc_add_codec_controls(tfa98xx->codec,
