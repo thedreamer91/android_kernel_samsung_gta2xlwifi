@@ -51,13 +51,17 @@
 		};
 	};
 
-	msm_vibrator {
-		compatible = "vibrator";
-		pinctrl-names = "tlmm_motor_active", "tlmm_motor_suspend";
-		pinctrl-0 = <&vibrator_enable_active>;
-		pinctrl-1 = <&vibrator_enable_suspend>;
-		motor-vdd_type = <0>; /* 0: gpio, 1: pmic */
-		motor-en = <&tlmm 128 0>;
+	/* DC motor switched by gpio128; exposed as /sys/class/leds/vibrator
+	 * with the transient trigger (activate/duration/state). */
+	vibrator-gpio {
+		compatible = "gpio-leds";
+
+		vibrator {
+			label = "vibrator";
+			gpios = <&tlmm 128 0>;
+			linux,default-trigger = "transient";
+			default-state = "off";
+		};
 	};
 
 	i2c_20: i2c@20 { /* pcal6416a*/
