@@ -6665,7 +6665,8 @@ static int sec_bat_get_property(struct power_supply *psy,
 		val->intval = battery->current_avg;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
-		val->intval = battery->pdata->battery_full_capacity * battery->capacity;
+		/* mAh * percent * 10 = uAh, as the power supply class expects */
+		val->intval = battery->pdata->battery_full_capacity * battery->capacity * 10;
 		break;
 	/* charging mode (differ from power supply) */
 	case POWER_SUPPLY_PROP_CHARGE_NOW:
