@@ -148,7 +148,7 @@ static int sx9320_check_hallic_state(char *file_path, char hall_ic_status[])
 	filep = filp_open(file_path, O_RDONLY, 0440);
 	if (IS_ERR(filep)) {
 		iRet = PTR_ERR(filep);
-		pr_err("[SX9320]: %s - file open fail %d\n", __func__, iRet);
+		pr_debug("[SX9320]: %s - file open fail %d\n", __func__, iRet);
 		set_fs(old_fs);
 		return iRet;
 	}
