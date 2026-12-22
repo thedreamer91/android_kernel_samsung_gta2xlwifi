@@ -25,6 +25,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/of_gpio.h>
 #include <linux/platform_device.h>
+#include <linux/sec_class.h>
 
 #define	LID_DEV_NAME	"hall_sensor"
 #define HALL_INPUT	"/dev/input/hall_dev"
@@ -57,6 +58,34 @@ static irqreturn_t hall_interrupt_handler(int irq, void *dev)
 	input_sync(data->hall_dev);
 
 	return IRQ_HANDLED;
+}
+
+/*
+ * Samsung drivers (the SX9320 grip sensors) read the cover state from
+ * /sys/class/sec/sec_key/hall_detect, as on the stock kernel: "OPEN" or
+ * "CLOSE", with no newline.
+ */
+static ssize_t hall_detect_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct hall_data *data = dev_get_drvdata(dev);
+	int value = (gpio_get_value_cansleep(data->gpio) ? 1 : 0) ^
+		data->active_low;
+
+	return snprintf(buf, PAGE_SIZE, "%s", value ? "OPEN" : "CLOSE");
+}
+static DEVICE_ATTR(hall_detect, 0444, hall_detect_show, NULL);
+
+static void hall_sec_sysfs_init(struct hall_data *data)
+{
+	struct device *sec_key = sec_device_create(0, data, "sec_key");
+
+	if (IS_ERR_OR_NULL(sec_key)) {
+		pr_err("hall_sensor: failed to create sec_key device\n");
+		return;
+	}
+	if (device_create_file(sec_key, &dev_attr_hall_detect))
+		pr_err("hall_sensor: failed to create hall_detect\n");
 }
 
 static int hall_input_init(struct platform_device *pdev,
@@ -253,6 +282,8 @@ static int hall_driver_probe(struct platform_device *dev)
 
 	device_init_wakeup(&dev->dev, data->wakeup);
 	enable_irq_wake(data->irq);
+
+	hall_sec_sysfs_init(data);
 
 	err = hall_config_regulator(dev, true);
 	if (err < 0) {
