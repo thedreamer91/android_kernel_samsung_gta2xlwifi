@@ -26,6 +26,7 @@
 #include <linux/of_gpio.h>
 #include <linux/platform_device.h>
 #include <linux/sec_class.h>
+#include <linux/pinctrl/consumer.h>
 
 #define	LID_DEV_NAME	"hall_sensor"
 #define HALL_INPUT	"/dev/input/hall_dev"
@@ -86,6 +87,25 @@ static void hall_sec_sysfs_init(struct hall_data *data)
 	}
 	if (device_create_file(sec_key, &dev_attr_hall_detect))
 		pr_err("hall_sensor: failed to create hall_detect\n");
+}
+
+/*
+ * Samsung device trees name the pin state "hall_pinctrl" (pull-up), not
+ * "default", so the driver core never applies it and the pin keeps its
+ * reset pull-down. Select it here, as the stock hall driver did.
+ */
+static void hall_select_pinctrl(struct platform_device *pdev)
+{
+	struct pinctrl *pinctrl = devm_pinctrl_get(&pdev->dev);
+	struct pinctrl_state *state;
+
+	if (IS_ERR_OR_NULL(pinctrl))
+		return;
+	state = pinctrl_lookup_state(pinctrl, "hall_pinctrl");
+	if (IS_ERR_OR_NULL(state))
+		return;
+	if (pinctrl_select_state(pinctrl, state))
+		dev_err(&pdev->dev, "failed to select hall_pinctrl\n");
 }
 
 static int hall_input_init(struct platform_device *pdev,
@@ -262,6 +282,8 @@ static int hall_driver_probe(struct platform_device *dev)
 		err = -EINVAL;
 		goto exit;
 	}
+
+	hall_select_pinctrl(dev);
 
 	irq_flags = IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING
 		| IRQF_ONESHOT;
